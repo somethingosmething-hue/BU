@@ -18,6 +18,9 @@ const CHECKOUT = '<:checkout:1536178354384928868>';
 const MSG_ICON = '<:image:1536192471271473162>';
 const LR = '\u200E';
 
+// Level-up announcements self-delete after this long.
+const LEVEL_UP_TTL_MS = 5000;
+
 const GREEN_DIGITS = [
   '<:green0:1524906976478363758>',
   '<:green1:1524906731585405018>',
@@ -320,11 +323,21 @@ async function processMessageXp(message, client) {
   await db.setLevelUser(guildId, userId, { level: newLevel, xp, messages, lastXP, synced });
   if (!leveledUp) return;
 
-  await postLevelChange({ client, guild: message.guild, userId, prevLevel: level, newLevel, xp });
+  await postLevelChange({
+    client,
+    guild: message.guild,
+    userId,
+    prevLevel: level,
+    newLevel,
+    xp,
+    // Message-driven XP only: the announcement replies to the message that
+    // earned the level. Command/manual paths (sync, /level) pass nothing.
+    replyTo: message,
+  });
 }
 
 // ── Grant any missing reward roles + send one level-up message ─────────────
-async function postLevelChange({ client, guild, userId, prevLevel, newLevel, xp }) {
+async function postLevelChange({ client, guild, userId, prevLevel, newLevel, xp, replyTo = null }) {
   const guildId = guild.id;
   const settings = await db.getLevelSettings(guildId);
   const rewards = await db.getLevelRewards(guildId);
@@ -363,7 +376,30 @@ async function postLevelChange({ client, guild, userId, prevLevel, newLevel, xp 
   });
 
   const { Routes } = require('discord.js');
-  await client.rest.post(Routes.channelMessages(channel.id), { body: payload }).catch(e => console.error('[levels] Level-up message failed:', e.message));
+
+  // Reply to the triggering message only when it lives in the announcement
+  // channel — Discord can't cross-reference messages between channels.
+  const canReply = !!replyTo && replyTo.channelId === channel.id;
+  const body = canReply
+    ? { ...payload, message_reference: { message_id: replyTo.id, channel_id: channel.id, fail_if_not_exists: false } }
+    : payload;
+
+  let sent = null;
+  try {
+    sent = await client.rest.post(Routes.channelMessages(channel.id), { body });
+  } catch (e) {
+    console.error('[levels] Level-up message failed:', e.message);
+    return;
+  }
+
+  // Announcement is transient: remove it after 5s so channels stay clean.
+  const sentId = sent?.id;
+  if (sentId) {
+    const timer = setTimeout(() => {
+      client.rest.delete(Routes.channelMessage(channel.id, sentId)).catch(() => {});
+    }, LEVEL_UP_TTL_MS);
+    if (typeof timer.unref === 'function') timer.unref();
+  }
 }
 
 // ── Sync core: derive level+XP from a message count (as if from level 0) ──
