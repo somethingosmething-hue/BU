@@ -424,9 +424,13 @@ XP and leveling system (disabled by default). Enable via `/level config enabled:
 /level config levelup_channel:#level-ups
 /level config disable_levelmsgs:true
 /level config disable_levelmsgs:false
+/level config reply_message:true
+/level config reply_message:false
 /level config xp:10
 ```
 Configure the leveling system.
+
+`reply_message:true` makes level-up notifications answer the message that earned the XP (in whatever channel that was) instead of posting in `levelup_channel`; the notification deletes itself after 5 seconds either way. Default is off.
 
 ### `/level setreward`
 ```

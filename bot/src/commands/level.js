@@ -17,6 +17,7 @@ module.exports = {
             .addBooleanOption(o => o.setName('enabled').setDescription('Enable/disable leveling (default: off)'))
             .addChannelOption(o => o.setName('levelup_channel').setDescription('Channel used for level-up messages'))
             .addBooleanOption(o => o.setName('disable_levelmsgs').setDescription('Completely disable level-up messages'))
+            .addBooleanOption(o => o.setName('reply_message').setDescription('Reply to the message that caused the level-up instead of using the level-up channel'))
             .addIntegerOption(o => o.setName('xp').setDescription('XP gained per message (default: 10)').setMinValue(1).setMaxValue(100000)))
         .addSubcommand(s => s.setName('setreward').setDescription('Set a role/perk reward for a level')
             .addIntegerOption(o => o.setName('level').setDescription('The level this reward unlocks at').setRequired(true).setMinValue(0).setMaxValue(500))
@@ -77,12 +78,14 @@ module.exports = {
             const enabled = interaction.options.getBoolean('enabled');
             const channel = interaction.options.getChannel('levelup_channel');
             const disableLevelMsgs = interaction.options.getBoolean('disable_levelmsgs');
+            const replyMessage = interaction.options.getBoolean('reply_message');
             const xp = interaction.options.getInteger('xp');
 
             const update = {};
             if (enabled !== null) update.enabled = enabled;
             if (channel) update.levelUpChannel = channel.id;
             if (disableLevelMsgs !== null) update.disableLevelMsgs = disableLevelMsgs;
+            if (replyMessage !== null) update.replyMessage = replyMessage;
             if (xp !== null) update.xpPerMessage = xp;
 
             if (!Object.keys(update).length) {
@@ -91,6 +94,7 @@ module.exports = {
                     `**Enabled**: ${cur.enabled ? '✅ Yes' : '❌ No (default: off)'}`,
                     `**Level-up channel**: ${cur.levelUpChannel ? `<#${cur.levelUpChannel}>` : '*(none)*'}`,
                     `**Level-up messages**: ${cur.disableLevelMsgs ? '🔕 Disabled' : '✅ Enabled'}`,
+                    `**Reply to trigger message**: ${cur.replyMessage ? '✅ Yes (overrides level-up channel)' : '❌ No (uses level-up channel)'}`,
                     `**XP per message**: ${cur.xpPerMessage || 10}`,
                 ];
                 return interaction.editReply(confirm(`Current level settings:\n${lines.join('\n')}`));
@@ -104,11 +108,13 @@ module.exports = {
             if (channel) parts.push(`Successfully __set__ level-up channel to ${channel}~!`);
             if (disableLevelMsgs === true) parts.push('Successfully __disabled__ level-up __messages__~!');
             if (disableLevelMsgs === false) parts.push('Successfully __enabled__ level-up __messages__~!');
+            if (replyMessage === true) parts.push('Level-up messages will now __reply__ to the message that caused them (level-up channel ignored)~!');
+            if (replyMessage === false) parts.push('Level-up messages will now use the __level-up channel__~!');
             if (xp !== null) parts.push(`Successfully __set__ XP per message to **${xp}**~!`);
 
             if (enabled === true) {
                 const cur = await db.getLevelSettings(guildId);
-                if (!cur.levelUpChannel && !channel) {
+                if (!cur.levelUpChannel && !channel && !cur.replyMessage) {
                     parts.push("Don't forget to set a level-up channel with `/level config levelup_channel:#channel`~!");
                 }
             }

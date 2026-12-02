@@ -398,10 +398,13 @@ async function postLevelChange({ client, guild, userId, prevLevel, newLevel, xp,
     return;
   }
 
-  // Announcement channel: configured one, else the channel the XP came from.
-  const channelId = settings.levelUpChannel || replyTo?.channelId;
+  // replyMessage on: ignore the configured channel and answer the message
+  // that caused the level-up. Paths with no triggering message (sync, /level)
+  // still use the configured channel.
+  const { channelId, replyTo: target } = resolveLevelUpTarget(settings, replyTo);
+
   if (!channelId) {
-    console.log(`[levels] level-up suppressed for guild ${guildId}: no level-up channel set (/level config levelup_channel:#channel)`);
+    console.log(`[levels] level-up suppressed for guild ${guildId}: no level-up channel set (/level config levelup_channel:#channel) and reply_message is off`);
     return;
   }
 
@@ -427,7 +430,22 @@ async function postLevelChange({ client, guild, userId, prevLevel, newLevel, xp,
   });
 
   const { Routes } = require('discord.js');
-  await sendLevelUpMessage({ client, channelId: channel.id, payload, replyTo });
+  await sendLevelUpMessage({
+    client,
+    channelId: channel.id,
+    payload,
+    replyTo: target,
+  });
+}
+
+// Where a level-up announcement goes.
+// replyMessage on + a triggering message → that message's channel, as a reply.
+// Otherwise the configured channel (falling back to the trigger channel when
+// none is configured), with no reference.
+function resolveLevelUpTarget(settings, replyTo) {
+  const wantsReply = settings?.replyMessage === true && !!replyTo;
+  if (wantsReply) return { channelId: replyTo.channelId, replyTo };
+  return { channelId: settings?.levelUpChannel || replyTo?.channelId || null, replyTo: null };
 }
 
 // Posts the announcement and schedules its deletion. Exported so the fallback
@@ -547,6 +565,7 @@ module.exports = {
   syncFromMessages,
   postLevelChange,
   sendLevelUpMessage,
+  resolveLevelUpTarget,
   stripMedia,
   greenLevel,
   rankEmoji,
