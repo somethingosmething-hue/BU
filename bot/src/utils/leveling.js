@@ -1,7 +1,10 @@
 const db = require('../database/db');
 
 // ── Constant emojis / URLs ─────────────────────────────────────────────────
-const LEVELUP_MEDIA = 'https://cdn.discordapp.com/attachments/1490814236027523103/1535847446964469780/media_76b6c1687440ca696c313686014bfe59.png?ex=6a79e9a6&is=6a789826&hm=60f0df1f6784a4941e2cdf8671a08d337fc039b3e2a1cfcfbbe390a6fecb7a1b&';
+// Discord attachment links are signed and expire (~24h), which 400s the whole
+// message. Default to no banner; set LEVELUP_MEDIA_URL to a stable image host
+// to put one back on the card.
+const LEVELUP_MEDIA = (process.env.LEVELUP_MEDIA_URL || '').trim();
 const LB_MEDIA = 'https://discord-webhook.com/uploads/d84ba120f2298aa78130058ea0dbb553.webp';
 
 const SERVER_ICON = '<:server:1535837716074471474>';
@@ -20,6 +23,31 @@ const LR = '\u200E';
 
 // Level-up announcements self-delete after this long.
 const LEVEL_UP_TTL_MS = 5000;
+
+// Drop the media gallery (components v2 type 12) — used when the banner URL is
+// rejected. Returns null when there is nothing to strip.
+function stripMedia(payload) {
+  const components = Array.isArray(payload.components) ? payload.components : [];
+  const kept = components.filter(c => c?.type !== 12);
+  if (kept.length === components.length) return null;
+  return { ...payload, components: kept };
+}
+
+let _mediaWarned = false;
+function warnLevelUpMediaDropped(err) {
+  if (_mediaWarned) return;
+  _mediaWarned = true;
+  console.log(`[levels] level-up banner dropped (code=${err?.code}): signed attachment URLs expire — set LEVELUP_MEDIA_URL to a stable image URL.`);
+}
+
+// Leveling is opt-in; say so once per guild instead of failing silently.
+const _disabledWarned = new Map();
+function warnLevelingDisabled(guildId) {
+  const last = _disabledWarned.get(guildId) || 0;
+  if (Date.now() - last < 300000) return;
+  _disabledWarned.set(guildId, Date.now());
+  console.log(`[levels] XP not granted in guild ${guildId}: leveling is disabled (/level config enabled:true)`);
+}
 
 const GREEN_DIGITS = [
   '<:green0:1524906976478363758>',
@@ -156,7 +184,7 @@ function buildLevelUpPayload({ userId, prevLevel, level, xp, serverRank, globalR
     flags: 32768,
     allowed_mentions: { parse: [] },
     components: [
-      { type: 12, items: [{ media: { url: LEVELUP_MEDIA } }] },
+      ...(LEVELUP_MEDIA ? [{ type: 12, items: [{ media: { url: LEVELUP_MEDIA } }] }] : []),
       {
         type: 17,
         components: [
@@ -205,9 +233,11 @@ async function buildLeaderboardPayload({ guildId, requesterId, type = 'server', 
     }
   }
 
-  const requesterRank = list.findIndex(e => e.userId === requesterId) + 1;
-
   const isGlobal = type === 'global';
+
+  const requesterRank = isGlobal
+    ? await db.getGlobalLevelRank(requesterId)
+    : await db.getLevelRank(guildId, requesterId);
   const icon = isGlobal ? GLOBAL_ICON : SERVER_ICON;
   const title = `## ${icon} ${isGlobal ? 'Global' : 'Server'} Leaderboard • ${curPage}`;
 
@@ -260,18 +290,18 @@ async function buildLeaderboardPayload({ guildId, requesterId, type = 'server', 
 
 // ── Fetch + build rank card for a user ─────────────────────────────────────
 async function rankPayloadFor({ guildId, userId }) {
-  const data = await db.getLevelUser(guildId, userId);
-  const list = await db.getLevelLeaderboard(guildId);
-  const global = await db.getGlobalLevelLeaderboard();
-  const rewards = await db.getLevelRewards(guildId);
-  const serverRank = list.findIndex(e => e.userId === userId) + 1;
-  const globalRank = global.findIndex(e => e.userId === userId) + 1;
+  const [data, serverRank, globalRank, rewards] = await Promise.all([
+    db.getLevelUser(guildId, userId),
+    db.getLevelRank(guildId, userId),
+    db.getGlobalLevelRank(userId),
+    db.getLevelRewards(guildId),
+  ]);
   return buildRankPayload({
     userId,
     level: data.level || 0,
     xp: data.xp || 0,
-    serverRank: serverRank || list.length + 1,
-    globalRank: globalRank || global.length + 1,
+    serverRank,
+    globalRank: globalRank || 0,
     rewards,
   });
 }
@@ -305,6 +335,7 @@ async function processMessageXp(message, client) {
 
   const onCooldown = lastXP && Date.now() - lastXP < 2000;
   if (!settings.enabled || onCooldown) {
+    if (!settings.enabled) warnLevelingDisabled(guildId);
     await db.setLevelUser(guildId, userId, { level, xp, messages, lastXP, synced });
     return;
   }
@@ -322,6 +353,7 @@ async function processMessageXp(message, client) {
 
   await db.setLevelUser(guildId, userId, { level: newLevel, xp, messages, lastXP, synced });
   if (!leveledUp) return;
+  console.log(`[levels] level-up guild=${guildId} user=${userId} ${level}->${newLevel}`);
 
   await postLevelChange({
     client,
@@ -344,62 +376,107 @@ async function postLevelChange({ client, guild, userId, prevLevel, newLevel, xp,
 
   // Backfill: give the member every reward role they should have up to the new
   // level that they don't already have (covers previously missed rewards).
-  let member = guild.members.cache.get(userId);
-  if (!member) member = await guild.members.fetch(userId).catch(() => null);
-  for (const [lvKey, r] of Object.entries(rewards)) {
-    const lv = Number(lvKey);
-    if (r && r.enabled !== false && r.roleGiven && lv <= newLevel && member && !member.roles.cache.has(r.roleGiven)) {
-      await member.roles.add(r.roleGiven).catch(() => {});
+  // Skip the member fetch entirely when the guild has no reward roles.
+  const rewardRoles = Object.entries(rewards)
+    .filter(([, r]) => r && r.enabled !== false && r.roleGiven)
+    .map(([lvKey, r]) => ({ level: Number(lvKey), roleId: r.roleGiven }))
+    .filter(r => Number.isFinite(r.level) && r.level <= newLevel);
+
+  if (rewardRoles.length) {
+    let member = guild.members.cache.get(userId);
+    if (!member) member = await guild.members.fetch(userId).catch(() => null);
+    if (member) {
+      for (const { roleId } of rewardRoles) {
+        if (!member.roles.cache.has(roleId)) await member.roles.add(roleId).catch(() => {});
+      }
     }
   }
 
   // One level-up message for the final level only.
-  if (settings.disableLevelMsgs) return;
-  const channelId = settings.levelUpChannel;
-  if (!channelId) return;
-  const channel = client.channels.cache.get(channelId) || await client.channels.fetch(channelId).catch(() => null);
-  if (!channel || !channel.isTextBased()) return;
+  if (settings.disableLevelMsgs) {
+    console.log(`[levels] level-up suppressed for guild ${guildId}: disableLevelMsgs is on`);
+    return;
+  }
 
-  const list = await db.getLevelLeaderboard(guildId);
-  const global = await db.getGlobalLevelLeaderboard();
-  const serverRank = list.findIndex(e => e.userId === userId) + 1;
-  const globalRank = global.findIndex(e => e.userId === userId) + 1;
+  // Announcement channel: configured one, else the channel the XP came from.
+  const channelId = settings.levelUpChannel || replyTo?.channelId;
+  if (!channelId) {
+    console.log(`[levels] level-up suppressed for guild ${guildId}: no level-up channel set (/level config levelup_channel:#channel)`);
+    return;
+  }
+
+  const channel = client.channels.cache.get(channelId) || await client.channels.fetch(channelId).catch(() => null);
+  if (!channel || !channel.isTextBased()) {
+    console.error(`[levels] level-up suppressed for guild ${guildId}: channel ${channelId} missing or not text-based`);
+    return;
+  }
+
+  const [serverRank, globalRank] = await Promise.all([
+    db.getLevelRank(guildId, userId),
+    db.getGlobalLevelRank(userId),
+  ]);
 
   const payload = buildLevelUpPayload({
     userId,
     prevLevel,
     level: newLevel,
     xp,
-    serverRank: serverRank || list.length + 1,
-    globalRank: globalRank || global.length + 1,
+    serverRank,
+    globalRank: globalRank || 0,
     rewards,
   });
 
   const { Routes } = require('discord.js');
+  await sendLevelUpMessage({ client, channelId: channel.id, payload, replyTo });
+}
+
+// Posts the announcement and schedules its deletion. Exported so the fallback
+// ladder can be tested without Discord or a database.
+async function sendLevelUpMessage({ client, channelId, payload, replyTo = null }) {
+  const { Routes } = require('discord.js');
 
   // Reply to the triggering message only when it lives in the announcement
   // channel — Discord can't cross-reference messages between channels.
-  const canReply = !!replyTo && replyTo.channelId === channel.id;
-  const body = canReply
-    ? { ...payload, message_reference: { message_id: replyTo.id, channel_id: channel.id, fail_if_not_exists: false } }
-    : payload;
+  const canReply = !!replyTo && replyTo.channelId === channelId;
+  const withRef = canReply
+    ? { ...payload, message_reference: { message_id: replyTo.id, channel_id: channelId, fail_if_not_exists: false } }
+    : null;
+
+  // Attempts in order: reply → plain → plain without banner. A dead media URL
+  // or a rejected reference must never swallow the notification.
+  const attempts = [];
+  if (withRef) attempts.push({ body: withRef, media: true, label: 'reply' });
+  attempts.push({ body: payload, media: true, label: 'plain' });
+  const noMedia = stripMedia(payload);
+  if (noMedia) attempts.push({ body: noMedia, media: false, label: 'no-media' });
 
   let sent = null;
-  try {
-    sent = await client.rest.post(Routes.channelMessages(channel.id), { body });
-  } catch (e) {
-    console.error('[levels] Level-up message failed:', e.message);
-    return;
+  let lastError = null;
+  for (const attempt of attempts) {
+    try {
+      sent = await client.rest.post(Routes.channelMessages(channelId), { body: attempt.body });
+      if (!attempt.media) warnLevelUpMediaDropped(lastError);
+      break;
+    } catch (e) {
+      lastError = e;
+      console.error(`[levels] Level-up ${attempt.label} failed (code=${e?.code}):`, e?.message);
+    }
+  }
+
+  if (!sent) {
+    console.error('[levels] Level-up notification could not be sent in any form.');
+    return null;
   }
 
   // Announcement is transient: remove it after 5s so channels stay clean.
   const sentId = sent?.id;
   if (sentId) {
     const timer = setTimeout(() => {
-      client.rest.delete(Routes.channelMessage(channel.id, sentId)).catch(() => {});
+      client.rest.delete(Routes.channelMessage(channelId, sentId)).catch(() => {});
     }, LEVEL_UP_TTL_MS);
     if (typeof timer.unref === 'function') timer.unref();
   }
+  return sent;
 }
 
 // ── Sync core: derive level+XP from a message count (as if from level 0) ──
@@ -469,6 +546,8 @@ module.exports = {
   syncUser,
   syncFromMessages,
   postLevelChange,
+  sendLevelUpMessage,
+  stripMedia,
   greenLevel,
   rankEmoji,
   PER_PAGE,

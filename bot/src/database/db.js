@@ -36,7 +36,10 @@ async function connectDB() {
   await db.collection('modlogs').createIndex({ guildId: 1 });
   await db.collection('cooldowns').createIndex({ key: 1 });
   await db.collection('levels').createIndex({ guildId: 1, userId: 1 });
+  await db.collection('levels').createIndex({ guildId: 1, 'data.level': -1, 'data.xp': -1, userId: 1 });
+  await db.collection('levels').createIndex({ userId: 1, 'data.level': -1, 'data.xp': -1 });
   await db.collection('levelsettings').createIndex({ guildId: 1 });
+  await db.collection('levelsettings').createIndex({ 'data.enabled': 1 });
   await db.collection('levelrewards').createIndex({ guildId: 1 });
   await db.collection('trusted').createIndex({ guildId: 1 });
   await db.collection('serversettings').createIndex({ guildId: 1 });
@@ -277,6 +280,14 @@ async function setCooldown(guildId, userId, trigger, timestamp) {
 // Levels
 function xpForLevel(level) { return 200 + 50 * level + 7 * level * level; }
 
+// Per-message reads of these are on the hot path; they change rarely.
+const LEVEL_SETTINGS_TTL_MS = 15000;
+const LEVEL_REWARDS_TTL_MS = 60000;
+const LEVEL_GUILDS_TTL_MS = 60000;
+const _levelSettingsCache = new Map();
+const _levelRewardsCache = new Map();
+let _levelGuildsCache = { at: 0, ids: [] };
+
 async function getLevelUser(guildId, userId) {
   const doc = await getCollection('levels').findOne({ guildId, userId });
   return doc?.data || { level: 0, xp: 0, messages: 0 };
@@ -287,8 +298,12 @@ async function setLevelUser(guildId, userId, data) {
 }
 
 async function getLevelSettings(guildId) {
+  const hit = _levelSettingsCache.get(guildId);
+  if (hit && Date.now() - hit.at < LEVEL_SETTINGS_TTL_MS) return hit.data;
   const doc = await getCollection('levelsettings').findOne({ guildId });
-  return doc?.data || {};
+  const data = doc?.data || {};
+  _levelSettingsCache.set(guildId, { at: Date.now(), data });
+  return data;
 }
 
 async function setLevelSettings(guildId, update) {
@@ -298,42 +313,101 @@ async function setLevelSettings(guildId, update) {
   }
   if (Object.keys(set).length) {
     await getCollection('levelsettings').updateOne({ guildId }, { $set: set }, { upsert: true });
+    _levelSettingsCache.delete(guildId);
+    _levelGuildsCache = { at: 0, ids: [] };
   }
 }
 
-async function getLevelLeaderboard(guildId) {
-  const docs = await getCollection('levels').find({ guildId }).toArray();
-  return docs
-    .map(d => ({ userId: d.userId, ...(d.data || { level: 0, xp: 0, messages: 0 }) }))
-    .sort((a, b) => b.level - a.level || b.xp - a.xp);
+// Guilds with leveling enabled. Cached so global ranks don't rescan settings.
+async function getEnabledLevelGuildIds() {
+  if (Date.now() - _levelGuildsCache.at < LEVEL_GUILDS_TTL_MS) return _levelGuildsCache.ids;
+  const docs = await getCollection('levelsettings')
+    .find({ 'data.enabled': true }, { projection: { guildId: 1 } })
+    .toArray();
+  const ids = docs.map(d => d.guildId);
+  _levelGuildsCache = { at: Date.now(), ids };
+  return ids;
 }
 
-async function getGlobalLevelLeaderboard() {
-  const settingsDocs = await getCollection('levelsettings').find({}).toArray();
-  const enabledGuildIds = new Set(
-    settingsDocs
-      .filter(d => d.data?.enabled === true)
-      .map(d => d.guildId)
-  );
-  const docs = await getCollection('levels').find({}).toArray();
-  return docs
-    .filter(d => enabledGuildIds.has(d.guildId))
-    .map(d => ({ userId: d.userId, ...(d.data || { level: 0, xp: 0, messages: 0 }) }))
-    .sort((a, b) => b.level - a.level || b.xp - a.xp);
+// Everything ranked strictly above `level`/`xp` in `scope` (a guild filter).
+// Ties break on userId so ranks stay distinct and stable across calls.
+function aboveFilter(scope, level, xp, userId) {
+  return {
+    ...scope,
+    $or: [
+      { 'data.level': { $gt: level } },
+      { 'data.level': level, 'data.xp': { $gt: xp } },
+      { 'data.level': level, 'data.xp': xp, userId: { $lt: userId } },
+    ],
+  };
+}
+
+// Rank via countDocuments instead of loading + sorting the whole ladder.
+async function getLevelRank(guildId, userId) {
+  const data = await getLevelUser(guildId, userId);
+  const ahead = await getCollection('levels')
+    .countDocuments(aboveFilter({ guildId }, data.level || 0, data.xp || 0, userId));
+  return ahead + 1;
+}
+
+async function getGlobalLevelRank(userId) {
+  const ids = await getEnabledLevelGuildIds();
+  if (!ids.length) return 0;
+  // A user can appear in many guilds; their best entry is the one the old
+  // findIndex picked (list is sorted level desc, xp desc).
+  const top = await getCollection('levels')
+    .find({ userId, guildId: { $in: ids } })
+    .sort({ 'data.level': -1, 'data.xp': -1 })
+    .limit(1)
+    .toArray();
+  if (!top.length) return 0;
+  const level = top[0].data?.level || 0;
+  const xp = top[0].data?.xp || 0;
+  const ahead = await getCollection('levels')
+    .countDocuments(aboveFilter({ guildId: { $in: ids } }, level, xp, userId));
+  return ahead + 1;
+}
+
+const LEADERBOARD_LIMIT = 200; // pagination caps at 10 pages of 10
+
+async function getLevelLeaderboard(guildId, limit = LEADERBOARD_LIMIT) {
+  const docs = await getCollection('levels')
+    .find({ guildId })
+    .sort({ 'data.level': -1, 'data.xp': -1, userId: 1 })
+    .limit(limit)
+    .toArray();
+  return docs.map(d => ({ userId: d.userId, ...(d.data || { level: 0, xp: 0, messages: 0 }) }));
+}
+
+async function getGlobalLevelLeaderboard(limit = LEADERBOARD_LIMIT) {
+  const ids = await getEnabledLevelGuildIds();
+  if (!ids.length) return [];
+  const docs = await getCollection('levels')
+    .find({ guildId: { $in: ids } })
+    .sort({ 'data.level': -1, 'data.xp': -1, userId: 1 })
+    .limit(limit)
+    .toArray();
+  return docs.map(d => ({ userId: d.userId, guildId: d.guildId, ...(d.data || { level: 0, xp: 0, messages: 0 }) }));
 }
 
 // Level rewards (setrewards / perks)
 async function getLevelRewards(guildId) {
+  const hit = _levelRewardsCache.get(guildId);
+  if (hit && Date.now() - hit.at < LEVEL_REWARDS_TTL_MS) return hit.data;
   const doc = await getCollection('levelrewards').findOne({ guildId });
-  return doc?.data || {};
+  const data = doc?.data || {};
+  _levelRewardsCache.set(guildId, { at: Date.now(), data });
+  return data;
 }
 
 async function setLevelReward(guildId, level, reward) {
   await getCollection('levelrewards').updateOne({ guildId }, { $set: { [`data.${level}`]: reward } }, { upsert: true });
+  _levelRewardsCache.delete(guildId);
 }
 
 async function deleteLevelReward(guildId, level) {
   await getCollection('levelrewards').updateOne({ guildId }, { $unset: { [`data.${level}`]: 1 } });
+  _levelRewardsCache.delete(guildId);
 }
 
 // Server Settings
@@ -780,6 +854,7 @@ module.exports = {
   getCooldown, setCooldown,
   xpForLevel, getLevelUser, setLevelUser, getLevelSettings, setLevelSettings, getLevelLeaderboard,
   getGlobalLevelLeaderboard, getLevelRewards, setLevelReward, deleteLevelReward,
+  getLevelRank, getGlobalLevelRank, getEnabledLevelGuildIds,
   getServerSettings, setServerSetting, getPrefix, setPrefix,
   isTrusted, setTrusted,
   getPendingSends, deletePendingSend,
