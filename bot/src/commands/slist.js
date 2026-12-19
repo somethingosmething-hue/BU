@@ -53,7 +53,20 @@ module.exports = {
     const guilds = [...interaction.client.guilds.cache.values()]
       .sort((a, b) => b.memberCount - a.memberCount);
 
-    const invites = await Promise.all(guilds.map(g => getInvite(g).catch(() => null)));
+    // Fetch invites in small batches to avoid tripping Discord's global rate
+    // limit. Firing every guild's invites/vanity/create-invite concurrently
+    // queues everything behind the global limiter and can take long enough
+    // that the interaction webhook token goes stale (50027) by editReply.
+    const invites = [];
+    const BATCH = 5;
+    for (let i = 0; i < guilds.length; i += BATCH) {
+      const batch = guilds.slice(i, i + BATCH);
+      const results = await Promise.all(batch.map(g => getInvite(g).catch(() => null)));
+      invites.push(...results);
+      if (i + BATCH < guilds.length) {
+        await new Promise(r => setTimeout(r, 750));
+      }
+    }
 
     const lines = guilds.map((g, i) => {
       const num = numberEmoji(i + 1);
@@ -72,6 +85,17 @@ module.exports = {
       .setDescription(idx === 0 ? `${header}\n${chunk}` : chunk)
       .setFooter({ text: `total servers: ${guilds.length} • Page ${idx + 1}/${chunks.length}` }));
 
-    await interaction.editReply({ embeds });
+    try {
+      await interaction.editReply({ embeds });
+    } catch (e) {
+      if (e.code === 50027) {
+        // Interaction webhook token went stale while fetching invites. The
+        // follow-up uses the same token, so it would fail too — post to the
+        // channel with the bot token instead so the result still lands.
+        await interaction.channel.send({ embeds }).catch(() => {});
+      } else {
+        throw e;
+      }
+    }
   },
 };
