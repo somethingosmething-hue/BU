@@ -8,6 +8,15 @@ const EMOJI_2ND = '<a:2nd:1536189211055620166>';
 const EMOJI_3RD = '<a:3rd:1536189266810507275>';
 const EMOJI_IMAGE = '<:image:1536192471271473162>';
 
+// Turn {newline}, %nl% and literal \n into real line breaks (matches disguise.js / giveawayHandler.js)
+function processNewlines(text) {
+  if (!text) return text;
+  return text
+    .replace(/\{newline\}/gi, '\n')
+    .replace(/%nl%/gi, '\n')
+    .replace(/\\n/g, '\n');
+}
+
 // A user "equips the server's tag" when they've set this guild as their
 // primary guild (represented guild) with identity enabled.
 function isTagEquipped(member, guildId) {
@@ -61,7 +70,7 @@ function buildEquipComponents(tag, member, count, config) {
         {
           label: 'More information',
           description: 'Click to expand',
-          components: [{ type: 10, content: config.messagecontent }],
+          components: [{ type: 10, content: processNewlines(config.messagecontent) }],
         },
       ],
     });
