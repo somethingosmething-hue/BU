@@ -33,12 +33,13 @@ module.exports = {
 
     .addSubcommand(s => s
       .setName('config')
-      .setDescription('Configure tag rep settings (channel, role, messagecontent)')
+      .setDescription('Configure tag rep settings (tag, channel, role, messagecontent)')
       .addStringOption(o =>
         o.setName('setting')
           .setDescription('Which setting to change')
           .setRequired(true)
           .addChoices(
+            { name: 'tag', value: 'tag' },
             { name: 'channel', value: 'channel' },
             { name: 'role', value: 'role' },
             { name: 'messagecontent', value: 'messagecontent' }
@@ -66,6 +67,14 @@ module.exports = {
 
     if (sub === 'toggle') {
       const state = interaction.options.getString('state');
+      const config = await db.getTagrepConfig(guildId);
+
+      if (state === 'on' && !config?.tag) {
+        return interaction.reply({
+          content: '❌ You must set a server tag first (`/tagrep config tag <tag>`) before turning the system on.',
+          flags: 64,
+        });
+      }
 
       await db.setTagrepConfig(guildId, 'enabled', state === 'on');
       return interaction.reply({
