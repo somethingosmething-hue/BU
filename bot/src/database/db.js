@@ -43,6 +43,7 @@ async function connectDB() {
   await db.collection('levelrewards').createIndex({ guildId: 1 });
   await db.collection('trusted').createIndex({ guildId: 1 });
   await db.collection('serversettings').createIndex({ guildId: 1 });
+  await db.collection('tagreps').createIndex({ guildId: 1 });
   await db.collection('curlists').createIndex({ guildId: 1, name: 1 });
   await db.collection('global_curlists').createIndex({ name: 1 });
   await db.collection('bumpcooldowns').createIndex({ key: 1 });
@@ -418,6 +419,21 @@ async function getServerSettings(guildId) {
 
 async function setServerSetting(guildId, key, value) {
   await getCollection('serversettings').updateOne({ guildId }, { $set: { [`data.${key}`]: value } }, { upsert: true });
+}
+
+// ── Tag Rep ─────────────────────────────────────────────────────────────
+// Stores per-server tag rep config: { guildId, tag, channel, roleId, messagecontent, enabled }
+async function getTagrepConfig(guildId) {
+  const doc = await getCollection('tagreps').findOne({ guildId });
+  return doc || null;
+}
+
+async function setTagrepConfig(guildId, key, value) {
+  await getCollection('tagreps').updateOne(
+    { guildId },
+    { $set: { guildId, [key]: value } },
+    { upsert: true }
+  );
 }
 
 async function getPrefix(guildId) {
@@ -856,6 +872,7 @@ module.exports = {
   getGlobalLevelLeaderboard, getLevelRewards, setLevelReward, deleteLevelReward,
   getLevelRank, getGlobalLevelRank, getEnabledLevelGuildIds,
   getServerSettings, setServerSetting, getPrefix, setPrefix,
+  getTagrepConfig, setTagrepConfig,
   isTrusted, setTrusted,
   getPendingSends, deletePendingSend,
   getBumpCooldown, setBumpCooldown,
