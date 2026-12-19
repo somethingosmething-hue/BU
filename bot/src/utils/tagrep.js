@@ -1,7 +1,7 @@
 const db = require('../database/db');
 
 // Hardcoded assets from the tag rep design spec.
-const IMAGE_URL = 'https://cdn.discordapp.com/attachments/1490814236027523103/1583958549438930994/a255d2a5cb5cc5e628eab6c9e55cde9f_1_cropped.webp?ex=6b2847da&is=6b26f65a&hm=a52173a7a4083d8dade89bed7a7d5360e8f44b15e65aad589a727cc96cf44ac4&';
+const IMAGE_URL = 'https://cdn.discordapp.com/attachments/1490814236027523103/1583977244861145241/a255d2a5cb5cc5e628eab6c9e55cde9f_1_cropped.webp?ex=6b285944&is=6b2707c4&hm=8d87cd0b9b142c7507db50ae9c5c74a8e63881f4118b8bea84c1b6267f057f52&';
 const EMOJI_WHITESTAR = '<:whitestar:1524864466422861924>';
 const EMOJI_1ST = '<a:1st:1536189168445693982>';
 const EMOJI_2ND = '<a:2nd:1536189211055620166>';
