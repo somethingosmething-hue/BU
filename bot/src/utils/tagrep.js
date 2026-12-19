@@ -77,7 +77,7 @@ function buildEquipComponents(tag, member, count, config) {
 }
 
 // Send the tag-equip announcement to the configured channel (flags 32768, users-only mentions).
-async function sendEquipMessage(guild, member) {
+async function sendEquipMessage(guild, member, precomputedCount) {
   const config = await db.getTagrepConfig(guild.id);
   if (!config || !config.enabled || !config.channel) return;
 
@@ -85,7 +85,7 @@ async function sendEquipMessage(guild, member) {
   if (!channel) return;
 
   const tag = resolveTag(member, guild);
-  const count = await countTagUsers(guild);
+  const count = precomputedCount ?? await countTagUsers(guild);
 
   const components = buildEquipComponents(tag, member, count, config);
 

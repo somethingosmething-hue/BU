@@ -1,33 +1,10 @@
 const db = require('../database/db');
 const { parseReply } = require('../utils/parser');
-const { isTagEquipped, sendEquipMessage, countTagUsers } = require('../utils/tagrep');
 
 module.exports = {
   name: 'guildMemberUpdate',
   async execute(oldMember, newMember, client) {
     const guildId = newMember.guild.id;
-
-    // ── Tag rep: equip / unequip the role when the user sets / unsets this
-    // guild as their primary guild (represented guild) with identity enabled ──
-    try {
-      const config = await db.getTagrepConfig(guildId);
-      if (config?.enabled) {
-        const oldEquipped = isTagEquipped(oldMember, guildId);
-        const newEquipped = isTagEquipped(newMember, guildId);
-
-        if (!oldEquipped && newEquipped) {
-          if (config.roleId) {
-            await newMember.roles.add(config.roleId).catch(() => {});
-          }
-          const count = await countTagUsers(newMember.guild);
-          await sendEquipMessage(newMember.guild, newMember);
-        } else if (oldEquipped && !newEquipped && config.roleId) {
-          await newMember.roles.remove(config.roleId).catch(() => {});
-        }
-      }
-    } catch (e) {
-      console.error('[tagrep] equip/unequip error:', e.message);
-    }
 
     if (oldMember.premiumSince?.getTime() === newMember.premiumSince?.getTime() || !newMember.premiumSince) return;
 

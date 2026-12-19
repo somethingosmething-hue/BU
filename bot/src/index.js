@@ -3,6 +3,7 @@ const fs = require('fs');
 const path = require('path');
 require('dotenv').config();
 const db = require('./database/db');
+const { startMonitor: startTagrepMonitor, stopMonitor: stopTagrepMonitor } = require('./utils/tagrepMonitor');
 
 const client = new Client({
   intents: [
@@ -111,8 +112,9 @@ function setupGracefulShutdown() {
         { upsert: true }
       );
     } catch (e) {
-      console.error('Shutdown failed:', e);
+      console.error('Shutdown failed:', e.message);
     }
+    stopTagrepMonitor();
     process.exit(0);
   }
   process.on('SIGINT', () => onShutdown('SIGINT'));
@@ -148,6 +150,10 @@ client.once('clientReady', async () => {
   } catch (e) {
     console.error('Global command registration failed:', e.message);
   }
+
+  // Start the tag rep primary-guild monitor (polls for equip/unequip transitions
+  // since GUILD_MEMBER_UPDATE does not fire for user.primaryGuild changes)
+  startTagrepMonitor(client);
 
   // Clear and register guild commands for each server
   for (const guild of client.guilds.cache.values()) {
