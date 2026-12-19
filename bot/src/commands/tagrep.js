@@ -1,6 +1,6 @@
 const { SlashCommandBuilder, ChannelType } = require('discord.js');
 const db = require('../database/db');
-const { sendEquipMessage, countTagUsers } = require('../utils/tagrep');
+const { sendEquipMessage, countTagUsers, isTagEquipped } = require('../utils/tagrep');
 const { botEmbed } = require('../utils/parser');
 
 module.exports = {
@@ -22,7 +22,7 @@ module.exports = {
 
     .addSubcommand(s => s
       .setName('scan')
-      .setDescription('Scan all members for the tag and grant the role')
+      .setDescription('Scan all members for the server tag and grant the role')
       .addStringOption(o =>
         o.setName('message')
           .setDescription('Send the equip message for each matched user (spammy)')
@@ -33,13 +33,12 @@ module.exports = {
 
     .addSubcommand(s => s
       .setName('config')
-      .setDescription('Configure tag rep settings (tag, channel, role, messagecontent)')
+      .setDescription('Configure tag rep settings (channel, role, messagecontent)')
       .addStringOption(o =>
         o.setName('setting')
           .setDescription('Which setting to change')
           .setRequired(true)
           .addChoices(
-            { name: 'tag', value: 'tag' },
             { name: 'channel', value: 'channel' },
             { name: 'role', value: 'role' },
             { name: 'messagecontent', value: 'messagecontent' }
@@ -56,7 +55,7 @@ module.exports = {
       )
       .addStringOption(o =>
         o.setName('value')
-          .setDescription('Text value for tag or messagecontent')
+          .setDescription('Text value for messagecontent')
       )
     ),
 
@@ -67,14 +66,6 @@ module.exports = {
 
     if (sub === 'toggle') {
       const state = interaction.options.getString('state');
-      const config = await db.getTagrepConfig(guildId);
-
-      if (state === 'on' && !config?.tag) {
-        return interaction.reply({
-          content: '❌ You must set a server tag first (`/tagrep config tag <tag>`) before turning the system on.',
-          flags: 64,
-        });
-      }
 
       await db.setTagrepConfig(guildId, 'enabled', state === 'on');
       return interaction.reply({
@@ -87,9 +78,6 @@ module.exports = {
       const sendMessage = interaction.options.getString('message') === 'on';
       const config = await db.getTagrepConfig(guildId);
 
-      if (!config?.tag) {
-        return interaction.reply({ content: '❌ No server tag configured.', flags: 64 });
-      }
       if (!config.roleId) {
         return interaction.reply({ content: '❌ No role configured — scan cancelled.', flags: 64 });
       }
@@ -106,26 +94,26 @@ module.exports = {
       await interaction.deferReply({ flags: 64 });
 
       await guild.members.fetch().catch(() => {});
-      const count = await countTagUsers(guild, config.tag);
+      const count = await countTagUsers(guild);
       let scanned = 0;
       let given = 0;
 
       for (const member of guild.members.cache.values()) {
         if (member.user.bot) continue;
         scanned++;
-        if (member.displayName && member.displayName.includes(config.tag)) {
+        if (isTagEquipped(member, guildId)) {
           try {
             await member.roles.add(role);
             given++;
           } catch {}
           if (sendMessage && config.channel) {
-            await sendEquipMessage(guild, member, count);
+            await sendEquipMessage(guild, member);
           }
         }
       }
 
       return interaction.followUp({
-        content: `✅ Scan complete: checked **${scanned}** members, gave the tag role to **${given}**.`,
+        content: `✅ Scan complete: checked **${scanned}** members, gave the tag role to **${given}** (**${count}** total equipped).`,
         flags: 64,
       });
     }

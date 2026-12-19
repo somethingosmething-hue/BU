@@ -8,27 +8,42 @@ const EMOJI_2ND = '<a:2nd:1536189211055620166>';
 const EMOJI_3RD = '<a:3rd:1536189266810507275>';
 const EMOJI_IMAGE = '<:image:1536192471271473162>';
 
-// Count every non-bot member whose display name (nickname ?? username) carries the server tag.
-async function countTagUsers(guild, tag) {
+// A user "equips the server's tag" when they've set this guild as their
+// primary guild (represented guild) with identity enabled.
+function isTagEquipped(member, guildId) {
+  const pg = member.user?.primaryGuild;
+  return !!pg && pg.identityEnabled === true && pg.identityGuildId === guildId;
+}
+
+// Resolve the server's tag string for display. Uses the member's primary
+// guild tag (e.g. [^ω^]) when available, falls back to the guild name.
+function resolveTag(member, guild) {
+  const pg = member.user?.primaryGuild;
+  return (pg && pg.tag) || guild.name || 'server';
+}
+
+// Count every member in the guild who has this server as their primary guild
+// with identity enabled (i.e. equipped the tag).
+async function countTagUsers(guild) {
   try { await guild.members.fetch(); } catch {}
   let count = 0;
   for (const member of guild.members.cache.values()) {
     if (member.user.bot) continue;
-    if (member.displayName && member.displayName.includes(tag)) count++;
+    if (isTagEquipped(member, guild.id)) count++;
   }
   return count;
 }
 
 // Build the exact Components V2 payload for the "tag equipped" announcement.
-function buildEquipComponents(config, member, count) {
+function buildEquipComponents(tag, member, count, config) {
   const userMention = `<@${member.id}>`;
   const hasRole = !!config.roleId;
 
   let mainContent;
   if (hasRole) {
-    mainContent = `${EMOJI_1ST} ${userMention}${EMOJI_IMAGE}You're using our [**${config.tag}**] tag!\n${EMOJI_2ND} You have received a new role: <@&${config.roleId}>\n${EMOJI_3RD} There are now ${count} users of this tag.`;
+    mainContent = `${EMOJI_1ST} ${userMention}${EMOJI_IMAGE}You're using our [**${tag}**] tag!\n${EMOJI_2ND} You have received a new role: <@&${config.roleId}>\n${EMOJI_3RD} There are now ${count} users of this tag.`;
   } else {
-    mainContent = `${EMOJI_1ST} ${userMention}${EMOJI_IMAGE}You're using our [**${config.tag}**] tag!\n${EMOJI_2ND} Thank you for supporting our server!\n${EMOJI_3RD} There are now ${count} users of this tag.`;
+    mainContent = `${EMOJI_1ST} ${userMention}${EMOJI_IMAGE}You're using our [**${tag}**] tag!\n${EMOJI_2ND} Thank you for supporting our server!\n${EMOJI_3RD} There are now ${count} users of this tag.`;
   }
 
   const container = [
@@ -62,14 +77,17 @@ function buildEquipComponents(config, member, count) {
 }
 
 // Send the tag-equip announcement to the configured channel (flags 32768, users-only mentions).
-async function sendEquipMessage(guild, member, count) {
+async function sendEquipMessage(guild, member) {
   const config = await db.getTagrepConfig(guild.id);
-  if (!config || !config.enabled || !config.tag || !config.channel) return;
+  if (!config || !config.enabled || !config.channel) return;
 
   const channel = guild.channels.cache.get(config.channel);
   if (!channel) return;
 
-  const components = buildEquipComponents(config, member, count);
+  const tag = resolveTag(member, guild);
+  const count = await countTagUsers(guild);
+
+  const components = buildEquipComponents(tag, member, count, config);
 
   await channel.send({
     flags: 32768,
@@ -79,6 +97,8 @@ async function sendEquipMessage(guild, member, count) {
 }
 
 module.exports = {
+  isTagEquipped,
+  resolveTag,
   countTagUsers,
   buildEquipComponents,
   sendEquipMessage,

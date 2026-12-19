@@ -1,29 +1,27 @@
 const db = require('../database/db');
 const { parseReply } = require('../utils/parser');
-const { sendEquipMessage, countTagUsers } = require('../utils/tagrep');
+const { isTagEquipped, sendEquipMessage, countTagUsers } = require('../utils/tagrep');
 
 module.exports = {
   name: 'guildMemberUpdate',
   async execute(oldMember, newMember, client) {
     const guildId = newMember.guild.id;
 
-    // ── Tag rep: equip / unequip the role when the server tag appears in a display name ──
+    // ── Tag rep: equip / unequip the role when the user sets / unsets this
+    // guild as their primary guild (represented guild) with identity enabled ──
     try {
       const config = await db.getTagrepConfig(guildId);
-      if (config?.enabled && config.tag) {
-        const tag = config.tag;
-        const oldDisplay = oldMember.displayName || '';
-        const newDisplay = newMember.displayName || '';
-        const hadTag = oldDisplay.includes(tag);
-        const hasTag = newDisplay.includes(tag);
+      if (config?.enabled) {
+        const oldEquipped = isTagEquipped(oldMember, guildId);
+        const newEquipped = isTagEquipped(newMember, guildId);
 
-        if (!hadTag && hasTag) {
+        if (!oldEquipped && newEquipped) {
           if (config.roleId) {
             await newMember.roles.add(config.roleId).catch(() => {});
           }
-          const count = await countTagUsers(newMember.guild, tag);
-          await sendEquipMessage(newMember.guild, newMember, count);
-        } else if (hadTag && !hasTag && config.roleId) {
+          const count = await countTagUsers(newMember.guild);
+          await sendEquipMessage(newMember.guild, newMember);
+        } else if (oldEquipped && !newEquipped && config.roleId) {
           await newMember.roles.remove(config.roleId).catch(() => {});
         }
       }
