@@ -97,6 +97,7 @@ module.exports = {
       const count = countTagUsersCached(guild);
       let scanned = 0;
       let given = 0;
+      let messageCounter = 0;
 
       for (const member of guild.members.cache.values()) {
         if (member.user.bot) continue;
@@ -107,7 +108,8 @@ module.exports = {
             given++;
           } catch {}
           if (sendMessage && config.channel) {
-            await sendEquipMessage(guild, member);
+            messageCounter++;
+            await sendEquipMessage(guild, member, messageCounter);
           }
         }
       }

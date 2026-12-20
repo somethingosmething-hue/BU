@@ -98,7 +98,8 @@ function buildEquipComponents(tag, member, count, config) {
 
 // Send the tag-equip announcement to the configured channel (flags 32768, users-only mentions).
 // Uses cached member count — NO API calls for counting.
-async function sendEquipMessage(guild, member) {
+// If countOverride is provided, uses that instead of calculating from cache (for scan with incrementing counter).
+async function sendEquipMessage(guild, member, countOverride = null) {
   const config = await db.getTagrepConfig(guild.id);
   if (!config || !config.enabled || !config.channel) return;
 
@@ -106,7 +107,7 @@ async function sendEquipMessage(guild, member) {
   if (!channel) return;
 
   const tag = resolveTag(member, guild);
-  const count = countTagUsersCached(guild);
+  const count = countOverride !== null ? countOverride : countTagUsersCached(guild);
 
   const components = buildEquipComponents(tag, member, count, config);
 
