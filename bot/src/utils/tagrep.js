@@ -112,7 +112,7 @@ async function sendEquipMessage(guild, member) {
 
   await channel.send({
     flags: 32768,
-    allowed_mentions: { parse: ['users'] },
+    allowedMentions: { parse: ['users'] },
     components,
   }).catch(err => console.error('[tagrep] equip message send error:', err.message));
 }
