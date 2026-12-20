@@ -121,6 +121,7 @@ module.exports = {
     if (sub === 'config') {
       const setting = interaction.options.getString('setting');
       let value;
+      let dbKey = setting; // map setting name to database key
 
       if (setting === 'channel') {
         const channel = interaction.options.getChannel('channel');
@@ -134,6 +135,7 @@ module.exports = {
           return interaction.reply({ content: '❌ Please provide a role.', flags: 64 });
         }
         value = role.id;
+        dbKey = 'roleId'; // save as roleId to match code that checks config.roleId
       } else {
         value = interaction.options.getString('value');
         if (!value) {
@@ -141,7 +143,7 @@ module.exports = {
         }
       }
 
-      await db.setTagrepConfig(guildId, setting, value);
+      await db.setTagrepConfig(guildId, dbKey, value);
       return interaction.reply({
         content: `✅ Tag rep **${setting}** set.`,
         flags: 64,

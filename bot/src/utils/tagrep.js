@@ -73,9 +73,10 @@ function buildEquipComponents(tag, member, count, config) {
         },
       ],
     });
+  } else {
+    // Only add trailing divider when there's no collapsible block
+    container.push({ type: 14, spacing: 2, divider: false });
   }
-
-  container.push({ type: 14, spacing: 2, divider: false });
 
   return [
     { type: 12, items: [{ media: { url: IMAGE_URL } }] },
