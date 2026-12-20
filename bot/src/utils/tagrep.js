@@ -31,10 +31,9 @@ function resolveTag(member, guild) {
   return (pg && pg.tag) || guild.name || 'server';
 }
 
-// Count every member in the guild who has this server as their primary guild
-// with identity enabled (i.e. equipped the tag).
-async function countTagUsers(guild) {
-  try { await guild.members.fetch(); } catch {}
+// Count every member in the cache who has this server as their primary guild
+// with identity enabled. NO API calls — cache only, fast.
+function countTagUsersCached(guild) {
   let count = 0;
   for (const member of guild.members.cache.values()) {
     if (member.user.bot) continue;
@@ -86,7 +85,8 @@ function buildEquipComponents(tag, member, count, config) {
 }
 
 // Send the tag-equip announcement to the configured channel (flags 32768, users-only mentions).
-async function sendEquipMessage(guild, member, precomputedCount) {
+// Uses cached member count — NO API calls for counting.
+async function sendEquipMessage(guild, member) {
   const config = await db.getTagrepConfig(guild.id);
   if (!config || !config.enabled || !config.channel) return;
 
@@ -94,7 +94,7 @@ async function sendEquipMessage(guild, member, precomputedCount) {
   if (!channel) return;
 
   const tag = resolveTag(member, guild);
-  const count = precomputedCount ?? await countTagUsers(guild);
+  const count = countTagUsersCached(guild);
 
   const components = buildEquipComponents(tag, member, count, config);
 
@@ -108,7 +108,7 @@ async function sendEquipMessage(guild, member, precomputedCount) {
 module.exports = {
   isTagEquipped,
   resolveTag,
-  countTagUsers,
+  countTagUsersCached,
   buildEquipComponents,
   sendEquipMessage,
 };

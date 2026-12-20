@@ -1,6 +1,6 @@
 const { SlashCommandBuilder, ChannelType } = require('discord.js');
 const db = require('../database/db');
-const { sendEquipMessage, countTagUsers, isTagEquipped } = require('../utils/tagrep');
+const { sendEquipMessage, countTagUsersCached, isTagEquipped } = require('../utils/tagrep');
 const { botEmbed } = require('../utils/parser');
 
 module.exports = {
@@ -94,7 +94,7 @@ module.exports = {
       await interaction.deferReply({ flags: 64 });
 
       await guild.members.fetch().catch(() => {});
-      const count = await countTagUsers(guild);
+      const count = countTagUsersCached(guild);
       let scanned = 0;
       let given = 0;
 
