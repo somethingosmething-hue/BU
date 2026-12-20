@@ -55,7 +55,7 @@ function buildEquipComponents(tag, member, count, config) {
 
   let mainContent;
   if (hasRole) {
-    mainContent = `${EMOJI_1ST} ${userMention}${EMOJI_IMAGE}You're using our [**${tag}**] tag!\n${EMOJI_2ND} You have received a new role: <@&${config.roleId}>\n${EMOJI_3RD} This role stays for as long as you use it.`;
+    mainContent = `${EMOJI_1ST} ${userMention}${EMOJI_IMAGE}You're using our [**${tag}**] tag!\n${EMOJI_2ND} You have received a new role!\n${EMOJI_3RD} This role stays for as long as you use it.`;
   } else {
     mainContent = `${EMOJI_1ST} ${userMention}${EMOJI_IMAGE}You're using our [**${tag}**] tag!\n${EMOJI_2ND} Thank you for supporting our server!\n${EMOJI_3RD} There are now ${count} users of this tag.`;
   }
