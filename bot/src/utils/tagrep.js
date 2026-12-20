@@ -90,6 +90,7 @@ function buildEquipComponents(tag, member, count, config) {
   });
 
   return [
+    { type: 14, spacing: 2, divider: false },
     { type: 12, items: [{ media: { url: IMAGE_URL } }] },
     { type: 17, components: container },
     { type: 14, spacing: 2, divider: false },
