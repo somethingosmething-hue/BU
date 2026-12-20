@@ -2,7 +2,7 @@ const db = require('../database/db');
 
 // Hardcoded assets from the tag rep design spec.
 const IMAGE_URL = 'https://cdn.discordapp.com/attachments/1490814236027523103/1583977244861145241/a255d2a5cb5cc5e628eab6c9e55cde9f_1_cropped.webp?ex=6b285944&is=6b2707c4&hm=8d87cd0b9b142c7507db50ae9c5c74a8e63881f4118b8bea84c1b6267f057f52&';
-const EMOJI_WHITESTAR = '<:whitestar:1524864466422861924>';
+const EMOJI_WHITESTAR = '<a:whitestar:1524864398689308873>';
 const EMOJI_1ST = '<a:1st:1536189168445693982>';
 const EMOJI_2ND = '<a:2nd:1536189211055620166>';
 const EMOJI_3RD = '<a:3rd:1536189266810507275>';
@@ -50,13 +50,13 @@ function buildEquipComponents(tag, member, count, config) {
 
   let mainContent;
   if (hasRole) {
-    mainContent = `${EMOJI_1ST} ${userMention}${EMOJI_IMAGE}You're using our [**${tag}**] tag!\n${EMOJI_2ND} You have received a new role: <@&${config.roleId}>\n${EMOJI_3RD} There are now ${count} users of this tag.`;
+    mainContent = `${EMOJI_1ST} ${userMention}${EMOJI_IMAGE}You're using our [**${tag}**] tag!\n${EMOJI_2ND} Thank you for supporting our server **(#${count})**!\n${EMOJI_3RD} You have received the role: <@&${config.roleId}>`;
   } else {
     mainContent = `${EMOJI_1ST} ${userMention}${EMOJI_IMAGE}You're using our [**${tag}**] tag!\n${EMOJI_2ND} Thank you for supporting our server!\n${EMOJI_3RD} There are now ${count} users of this tag.`;
   }
 
   const container = [
-    { type: 10, content: `## ${EMOJI_WHITESTAR} Thanks for using our tag!` },
+    { type: 10, content: `## ${EMOJI_WHITESTAR}  Tag equipped!` },
     { type: 14, spacing: 2, divider: true },
     { type: 10, content: mainContent },
   ];
