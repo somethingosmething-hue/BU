@@ -43,40 +43,51 @@ function countTagUsersCached(guild) {
 }
 
 // Build the exact Components V2 payload for the "tag equipped" announcement.
+function ordinal(n) {
+  const s = ['th', 'st', 'nd', 'rd'];
+  const v = n % 100;
+  return n + (s[(v - 20) % 10] || s[v] || s[0]);
+}
+
 function buildEquipComponents(tag, member, count, config) {
   const userMention = `<@${member.id}>`;
   const hasRole = !!config.roleId;
 
   let mainContent;
   if (hasRole) {
-    mainContent = `${EMOJI_1ST} ${userMention}${EMOJI_IMAGE}You're using our [**${tag}**] tag!\n${EMOJI_2ND} Thank you for supporting our server **(#${count})**!\n${EMOJI_3RD} You have received the role: <@&${config.roleId}>`;
+    mainContent = `${EMOJI_1ST} ${userMention}${EMOJI_IMAGE}You're using our [**${tag}**] tag!\n${EMOJI_2ND} You have received a new role: <@&${config.roleId}>\n${EMOJI_3RD} This role stays for as long as you use it.`;
   } else {
-    mainContent = `${EMOJI_1ST} ${userMention}${EMOJI_IMAGE}You're using our [**${tag}**] tag!\n${EMOJI_2ND} Thank you for supporting our server!\n${EMOJI_3RD} There are now ${count} users of this tag.`;
+    mainContent = `${EMOJI_1ST} ${userMention}${EMOJI_IMAGE}You're using our [**${tag}**] tag!\n${EMOJI_2ND} Thank you for supporting our server!`;
   }
 
   const container = [
-    { type: 10, content: `## ${EMOJI_WHITESTAR}  Tag equipped!` },
+    { type: 10, content: `## ${EMOJI_WHITESTAR}  Thanks for using our tag!` },
     { type: 14, spacing: 2, divider: true },
     { type: 10, content: mainContent },
   ];
 
-  // The collapsible "More information" block only renders when messagecontent is set.
+  // Collapsible always exists (contains the "xxth user" line)
+  const collapsibleComponents = [];
+
+  // Add messagecontent first if set
   if (config.messagecontent) {
-    container.push({ type: 14, spacing: 1, divider: false });
-    container.push({
-      type: 24,
-      items: [
-        {
-          label: 'More information',
-          description: 'Click to expand',
-          components: [{ type: 10, content: processNewlines(config.messagecontent) }],
-        },
-      ],
-    });
-  } else {
-    // Only add trailing divider when there's no collapsible block
-    container.push({ type: 14, spacing: 2, divider: false });
+    collapsibleComponents.push({ type: 10, content: processNewlines(config.messagecontent) });
   }
+
+  // Always add the ordinal count line
+  collapsibleComponents.push({ type: 10, content: `-# ⓘ You are the ${ordinal(count)} user to use this tag.` });
+
+  container.push({ type: 14, spacing: 1, divider: false });
+  container.push({
+    type: 24,
+    items: [
+      {
+        label: 'More information',
+        description: 'Additional message',
+        components: collapsibleComponents,
+      },
+    ],
+  });
 
   return [
     { type: 12, items: [{ media: { url: IMAGE_URL } }] },
