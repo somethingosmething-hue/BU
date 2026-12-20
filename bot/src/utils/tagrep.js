@@ -83,7 +83,7 @@ function buildEquipComponents(tag, member, count, config) {
     items: [
       {
         label: 'More information',
-        description: 'Additional message',
+        description: 'Click to expand',
         components: collapsibleComponents,
       },
     ],
