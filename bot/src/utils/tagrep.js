@@ -3,6 +3,10 @@ const db = require('../database/db');
 // Hardcoded assets from the tag rep design spec.
 const IMAGE_URL = 'https://i.ibb.co/dwM56ky7/a255d2a5cb5cc5e628eab6c9e55cde9f-1-cropped.webp';
 const EMOJI_WHITESTAR = '<a:whitestar:1524864398689308873>';
+
+// In-memory: guildId -> unix timestamp (ms) of the last tag-equip announcement
+const lastEquipAt = new Map();
+const EQUIP_GAP_MS = 7 * 60 * 1000; // 7 minutes
 const EMOJI_1ST = '<a:1st:1536189168445693982>';
 const EMOJI_2ND = '<a:2nd:1536189211055620166>';
 const EMOJI_3RD = '<a:3rd:1536189266810507275>';
@@ -49,7 +53,7 @@ function ordinal(n) {
   return n + (s[(v - 20) % 10] || s[v] || s[0]);
 }
 
-function buildEquipComponents(tag, member, count, config) {
+function buildEquipComponents(tag, member, count, config, skipLeadSpacing = false) {
   const userMention = `<@${member.id}>`;
   const hasRole = !!config.roleId;
 
@@ -89,12 +93,16 @@ function buildEquipComponents(tag, member, count, config) {
     ],
   });
 
-  return [
-    { type: 14, spacing: 2, divider: false },
+  const parts = [];
+  if (!skipLeadSpacing) {
+    parts.push({ type: 14, spacing: 2, divider: false });
+  }
+  parts.push(
     { type: 12, items: [{ media: { url: IMAGE_URL } }] },
     { type: 17, components: container },
     { type: 14, spacing: 2, divider: false },
-  ];
+  );
+  return parts;
 }
 
 // Send the tag-equip announcement to the configured channel (flags 32768, users-only mentions).
@@ -110,7 +118,12 @@ async function sendEquipMessage(guild, member, countOverride = null) {
   const tag = resolveTag(member, guild);
   const count = countOverride !== null ? countOverride : countTagUsersCached(guild);
 
-  const components = buildEquipComponents(tag, member, count, config);
+  const now = Date.now();
+  const last = lastEquipAt.get(guild.id) || 0;
+  const skipLeadSpacing = last !== 0 && (now - last) >= EQUIP_GAP_MS;
+  lastEquipAt.set(guild.id, now);
+
+  const components = buildEquipComponents(tag, member, count, config, skipLeadSpacing);
 
   await channel.send({
     flags: 32768,
